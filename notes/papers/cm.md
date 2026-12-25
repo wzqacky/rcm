@@ -62,4 +62,43 @@ $$
 
 Here g is held fixed during backpropagation. The two copies of $F_\theta$ have the same numerical value, but only the first carries a parameter gradient. So the MSE is a way to turn the measured endpoint drift into a weight update.
 
-At inference, one call from high noise already returns a clean estimate. For a second step, you add fresh noise at a lower level and ask for another clean estimate. The practical limitation is that small local consistency errors can add up over a long trajectory. rCM observes this most visibly in details like small text and video geometry. That’s where the DMD term you’re familiar with comes in: it supplies feedback on the result of the actual long jump.
+The loss can be read as: applying a sqaured loss on the correction term $\text{F\_theta\_sg} + g$, where g is built from how much its clean prediction drifts along the teacher’s path. If the clean prediction is already constant along that path, the consistency derivative is zero and there’s no correction from this term.
+
+#### Deriving g from the clean prediction
+
+Write $c=\cos t$, $s=\sin t$, $F=F_\theta(x_t,t)$ for the student’s velocity, and $V=F_{teacher}(x_t,t)$ for the teacher’s velocity. The student reconstructs the clean latent as
+$$
+\begin{align*}
+x_t &= (\cos t) x_0 + (\sin t)\epsilon \\
+v_t &= -(\sin t)x_0 + (\cos t)\epsilon \\
+(\cos t)x_t - (\sin t)v_t &= (\cos t)^ 2x_0 + (\sin t\cos t)\epsilon + (\sin t)^2x_0 + (\sin t \cos t) \epsilon \\
+\hat{x}_0&=c x_t-s F
+\end{align*}
+$$
+Now walk along the teacher’s trajectory, so $dx_t/dt=V$. As you move, the noisy latent changes, the sine and cosine change, and the student’s velocity prediction changes. The product rule gives
+
+$$
+\begin{aligned}
+\frac{d\hat x_0}{dt}
+&=-s\,x_t+c\,V-c\,F-s\,\frac{dF}{dt}\\
+&=\underbrace{c(V-F)}_{\text{student–teacher velocity gap}}
+-\underbrace{s\left(x_t+\frac{dF}{dt}\right)}_{\text{change in the student's velocity along the path}}.
+\end{aligned}
+$$
+
+The first term asks “Does the student match the teacher’s velocity here?” The second asks “Does the student’s velocity change in the way needed to keep its clean prediction fixed?” The student can match the teacher at this point and still have a consistency error. For example, if $V=F$, $x_t=1$, and $dF/dt=0$ in one component, the first term vanishes but the clean prediction still drifts at rate $-\sin t$.
+
+#### How that maps to the code
+
+At full warmup, the code weights the derivative by c. The JVP already returns `t_F_theta =cs dF/dt`, so the raw correction is
+
+$$
+g_{\rm raw}
+=c\,\frac{d\hat x_0}{dt}
+=-c^2(F-V)-cs\,x_t-\underbrace{cs\,\frac{dF}{dt}}_{\texttt{t\_F\_theta}}.
+$$
+
+That’s lines 590–592 with `warmup_ratio = 1`. Line 611 then divides each video’s correction by $\|g_{\rm raw}\|_2+0.1$$. This preserves the direction and bounds the size of the correction. During warmup, the code ramps the explicit cs $x_t$ term and changes the weight on the velocity gap. `t_F_theta` enters with coefficient -1 throughout. Correction in code · Normalization
+
+**Why add g to the velocity target?** If the clean prediction drifts down as time increases, the current clean prediction is too low relative to the one just before it. Then g is negative, so the loss pushes F down. Because the reconstruction subtracts sF, lowering F raises the clean prediction and counteracts the drift. The correction is expressed in velocity units because F is the output the loss can directly train.
+> Ideally g goes to zero as the student learns consistency.

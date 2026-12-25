@@ -22,6 +22,9 @@ $$
 
 > Intuition: Imagine a prompt for a car driving past the camera. Training on external examples exposes the student to different lanes, angles, and motions. Training on its own outputs lets it correct artifacts it actually generates, such as a wheel that warps from frame to frame. The second signal can improve realism even if the student mostly generates one camera angle. The first gives it a reason to preserve the other angles too. That’s the paper’s mode-covering and mode-seeking trade-off.
 
+### TrigFlow
+The intuition is to use the angle to track the clean-to-noise ratio and normalize away the overall scale. Picture the clean and noise coefficients as a point in a plane. Dividing both coefficients by their joint length puts that point on the unit circle, where they become $(\operatorname{cos} t, \operatorname{sin} t)$. The angle goes from 0 for clean data to $\pi/2$ for pure noise. With independent clean data and noise of equal variance, the mixture keeps that variance because $\cos^2t+\sin^2t=1$. Differentiating the mixture also gives a simple velocity target, $v=-\sin(t)x_0+\cos(t)\epsilon$.
+
 
 ### Preliminary: JVP vs. VJP
 A JVP asks how the model’s prediction changes when you nudge its input in a particular direction. 
